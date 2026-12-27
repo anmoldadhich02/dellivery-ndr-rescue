@@ -12,7 +12,7 @@
     {
       "binding": "DB",
       "database_name": "rescue-desk",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "29ff2941-823a-406b-ab04-03d982c78858",
     },
   ],
   "triggers": { "crons": ["* * * * *"] },
