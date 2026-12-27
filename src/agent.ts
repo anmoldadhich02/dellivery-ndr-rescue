@@ -11,6 +11,13 @@ export type State = {
   partial?: Record<string, string>;
   status: string;
   tag?: string;
+  reason?: string;
+  denialCount?: number;
+  brandPolicy?: {
+    languages?: Lang[];
+    actions?: Action["kind"][];
+    tone?: "warm" | "neutral";
+  };
 };
 export const slots = ["morning", "afternoon", "evening"];
 const langs = ["en", "hi", "ta", "hinglish"];
@@ -82,7 +89,7 @@ export function legal(date: string, now = Date.now()) {
   );
 }
 export function stop(t: string) {
-  return /^(stop[.! ]*$|stop\s+(?:bhej|messag|sending|contact|text|calling)|unsubscribe|opt[ -]?out)|do(?:n't| not) (?:message|contact|text)|message mat|मैसेज बंद|संदेश मत|செய்தி அனுப்ப வேண்டாம்/i.test(
+  return /^(?:please |pls )?(stop(?: please)?[.! ]*$|stop\s+(?:bhej|messag|sending|contact|text|calling)|unsubscribe|opt[ -]?out)|do(?:n't| not) (?:message|contact|text)|message mat|मैसेज बंद|संदेश मत|செய்தி அனுப்ப வேண்டாம்/i.test(
     t.trim(),
   );
 }
@@ -195,6 +202,7 @@ export function remind(s: State) {
 const examples: Record<string, string[]> = {
   prepaid: [
     "online payment via upi",
+    "cashless digital payment",
     "pay digitally instead of cash",
     "payment link please",
     "online paisa dena hai",
@@ -256,13 +264,30 @@ export async function turn(
   pin: (code: string) => Promise<boolean>,
   now = Date.now(),
 ) {
-  const t = raw.trim().toLowerCase().replaceAll("’", "'");
+  let t = raw.trim().toLowerCase().replaceAll("’", "'");
+  if (
+    s.draft?.kind === "reattempt" &&
+    /^(?:no|nahi|नहीं|இல்லை)[,،। ]+/.test(t) &&
+    /morning|afternoon|evening|subah|shaam|dopahar|सुबह|दोपहर|शाम|காலை|மதியம்|மாலை/.test(
+      t,
+    )
+  ) {
+    t = t.replace(/^(?:no|nahi|नहीं|இல்லை)[,،। ]+/, "");
+  }
   s.lang = language(raw, s.lang);
   const respond = (tag: string, text: string) => {
     s.tag = tag;
     return text;
   };
+  const routeToDesk = () => {
+    s.status = "human";
+    s.draft = undefined;
+    return respond("handoff", handoff(s));
+  };
   const propose = (a: Action) => {
+    if (s.brandPolicy?.actions && !s.brandPolicy.actions.includes(a.kind))
+      return routeToDesk();
+
     s.draft = a;
     s.partial = undefined;
     return respond(
@@ -283,6 +308,18 @@ export async function turn(
     s.status = "urgent";
     return respond("handoff", handoff(s));
   }
+  if (s.brandPolicy?.languages && !s.brandPolicy.languages.includes(s.lang))
+    return routeToDesk();
+  if (/^(english|hindi|hinglish|tamil|हिंदी|हिन्दी|தமிழ்)$/i.test(t)) {
+    if (s.draft) return propose(s.draft);
+    return respond("language", opening(s, s.reason || ""));
+  }
+  if (
+    /\b(human|operator|real person|talk to (?:an? )?agent|customer care|support agent)\b|इंसान|प्रतिनिधि|வாடிக்கையாளர் சேவை/.test(
+      t,
+    )
+  )
+    return routeToDesk();
   if (/discount|refund|free delivery|छूट|रिफंड|தள்ளுபடி|பணத்தை திருப்பி/.test(t)) {
     s.draft = undefined;
     return respond(
@@ -296,7 +333,9 @@ export async function turn(
       ),
     );
   }
-  if (/idiot|useless|hell|stupid|pagal|bekaar|बेकार|பயனற்ற|fuck|बेवकूफ/.test(t)) {
+  if (
+    /idiot|useless|\bhell\b|stupid|pagal|bekaar|बेकार|பயனற்ற|fuck|बेवकूफ/.test(t)
+  ) {
     s.status = "closed";
     s.draft = undefined;
     return respond(
@@ -323,7 +362,7 @@ export async function turn(
     );
   if (
     s.draft &&
-    /^(yes( please| confirm| correct)?|yep|yeah|ok(ay)?|confirm(ed)?|correct|sure|go ahead|do it|haan?( ji| sahi hai| kar do)?|ji haan|sahi hai|theek hai|हाँ( सही है)?|हां( सही है)?|सही है|ठीक है|ஆம்( சரி)?|சரி|ஆமாம்)$/.test(
+    /^(yes( please| confirm| correct| that is correct| that's correct| go ahead| do it| book it)?|yep|yeah|ok(ay)?|confirm(ed)?|correct|sure|go ahead|do it|haan?( ji| sahi hai| kar do| bilkul| confirm)?|han|ok ji|ji|bilkul|ji haan|sahi hai|theek hai|हाँ( सही है| कर दो| ठीक है)?|हां( सही है)?|सही है|ठीक है|ஆம்( சரி)?|சரி|ஆமாம்)$/.test(
       t.replace(/[,!.।?]/g, "").trim(),
     ) &&
     !t.endsWith("?")
@@ -335,15 +374,30 @@ export async function turn(
     return commit(s.draft);
   }
   const old = s.draft;
+  if (old && /^(no|nope|wrong|नहीं|गलत|nahi|இல்லை)[.! ]*$/.test(t)) {
+    s.draft = undefined;
+    s.partial = undefined;
+    return respond(
+      "clarify",
+      opening(
+        s,
+        old.kind === "address_update"
+          ? "ADDRESS_ISSUE"
+          : old.kind === "prepaid"
+            ? "COD_NOT_READY"
+            : "FUTURE_DELIVERY_REQUESTED",
+      ),
+    );
+  }
   s.draft = undefined;
   if (
-    /do not cancel|don't cancel|cancel mat|मत रद्द|not sure|maybe|don't return|don't want to cancel|don't pay|don't switch|no prepaid|not prepaid|don't want (a )?return|रद्द मत|வேண்டாம்.*ரத்து/.test(
+    /no thanks|do not want (?:a )?(?:return|refund|prepaid)|don't want (?:a )?(?:return|refund|prepaid|to pay)|not (?:by )?upi|no upi|not (?:a )?return|don't send (?:a )?link|मत भेजना|रद्द नहीं|do not cancel|don't cancel|cancel mat|मत रद्द|not sure|maybe|don't return|don't want to cancel|don't pay|don't switch|no prepaid|not prepaid|don't want (a )?return|रद्द मत|வேண்டாம்.*ரத்து/.test(
       t,
     )
   )
     return respond("clarify", opening(s, ""));
   if (
-    /cancel|return (it|this|my|to)|send (it )?back|don't want|do not want|refuse|wapas|nahi chahiye|रद्द|वापस|नहीं चाहिए|திருப்பி|ரத்து|வேண்டாம்/.test(
+    /cancel|^return[.! ]*$|return (it|this|my|to)|send (it )?back|don't want|do not want|refuse|wapas|nahi chahiye|रद्द|वापस|नहीं चाहिए|திருப்பி|ரத்து|வேண்டாம்/.test(
       t,
     )
   )
@@ -352,17 +406,29 @@ export async function turn(
       body: { reason: "Customer confirmed refusal" },
     });
   if (
-    /never ordered|not ordered|didn't order|order.*nahi kiya|ऑर्डर नहीं|செய்யவில்லை/.test(
+    /never ordered|not ordered|did not order|didn't order|order.*nahi kiya|ऑर्डर नहीं|செய்யவில்லை/.test(
       t,
     )
-  )
+  ) {
+    s.denialCount = (s.denialCount || 0) + 1;
+    if (s.denialCount > 1)
+      return propose({
+        kind: "rto",
+        body: { reason: "Repeated denial of order" },
+      });
     return respond("clarify", opening(s, "CUSTOMER_REFUSED"));
+  }
   if (
     /upi|prepaid|pay.*online|online.*pay|payment link|ऑनलाइन|ஆன்லை|प्रीपेड/.test(t)
   )
     return propose({ kind: "prepaid", body: { mode: "prepaid" } });
   const code = t.match(/(?<!\d)\d{5,6}(?!\d)/)?.[0];
-  if (code || /landmark|के पास|ke paas|அருகில்|flat |house |plot /.test(t)) {
+  if (
+    code ||
+    /(?:^|[, ])near |ke paas|^bldg |^building |^city[: ]|landmark|के पास|ke paas|அருகில்|flat |house |plot /.test(
+      t,
+    )
+  ) {
     let part = s.partial || (old?.kind === "address_update" && old.body) || {};
     const clean = raw
       .replace(
@@ -381,6 +447,21 @@ export async function turn(
         landmark: m[2].trim(),
         city: m[3]?.trim() || s.city,
       };
+    if (!m) {
+      const lm = clean.match(/^(?:near|landmark(?: is)?|पास|அருகில்)[: ]+(.+)/i);
+      const city = clean.match(/^city[: ]+(.+)/i);
+      if (lm) part.landmark = lm[1].trim();
+      else if (city) part.city = city[1].trim();
+      else if (
+        /\d/.test(clean) &&
+        !/^\d{5,}/.test(clean) &&
+        /[a-zऀ-ॿஅ-௿]/i.test(clean)
+      )
+        part.line1 = clean
+          .replace(/^(?:my )?(?:new )?address(?: is)?[: ]+/i, "")
+          .replace(/[, ]+$/, "");
+      part.city ||= s.city;
+    }
     if (code) part.pincode = code;
     s.partial = part;
     if (
@@ -430,8 +511,25 @@ export async function turn(
       : /afternoon|dopahar|दोपहर|மதியம்/.test(last)
         ? "afternoon"
         : "evening";
+  if (/\b(monday|tuesday|wednesday|thursday|friday|saturday)\b/.test(t) && !iso)
+    return respond(
+      "clarify",
+      say(
+        s,
+        "Please send the exact date (YYYY-MM-DD) and slot.",
+        "तारीख (YYYY-MM-DD) और समय भेजें।",
+        "தேதி (YYYY-MM-DD) மற்றும் நேரம் அனுப்பவும்.",
+        "Date (YYYY-MM-DD) aur time bhejein.",
+      ),
+    );
   if (/sunday|रविवार|ஞாயிறு/.test(t)) return badDay();
   if (offset >= 0 || iso || slot) {
+    if (
+      /\b(don't|cannot|can't|won't|avoid|after \d|before \d)\b/.test(t) ||
+      (timeWords.length > 1 && !/actually|instead|rather/.test(t)) ||
+      (/today|aaj|आज|இன்று/.test(t) && /tomorrow|kal|कल|நாளை/.test(t))
+    )
+      return respond("clarify", opening(s, "FUTURE_DELIVERY_REQUESTED"));
     if (
       /\b(not|except|never|either|or|instead of)\b|नहीं|nahi|வேண்டாம்/.test(
         t
@@ -460,6 +558,12 @@ export async function turn(
     return propose({ kind: "reattempt", body: b });
   }
   const hint = classify(t);
+  if (
+    hint === "prepaid" &&
+    /digitally|cashless|digital payment|भुगतान लिंक|பணம் செலுத்த/.test(t)
+  )
+    return propose({ kind: "prepaid", body: { mode: "prepaid" } });
+  if (s.tag === "redirect") return routeToDesk();
   return respond(
     "redirect",
     opening(

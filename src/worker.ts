@@ -7,7 +7,6 @@ import {
   handoff,
   waitText,
   legal,
-  day,
   type State,
   type Lang,
 } from "./agent.ts";
@@ -19,6 +18,7 @@ type Env = {
   TMS_API_KEY: string;
   EVAL_ENABLED: string;
   TEST_DROP?: string;
+  BRAND_POLICIES?: string;
 };
 type Case = State & {
   id: string;
@@ -114,6 +114,9 @@ async function start(e: Env, key: string, n: any, tenant: string) {
     key: await cipher(e, key),
     awb: n.awb,
     brand: n.brand,
+    brandPolicy: e.BRAND_POLICIES
+      ? JSON.parse(e.BRAND_POLICIES)[n.brand]
+      : undefined,
     city: n.address?.city || "",
     attempt: n.attempt_no,
     reason: n.reason_code,
@@ -130,7 +133,25 @@ async function start(e: Env, key: string, n: any, tenant: string) {
     c.status = "opted_out";
     c.due = 0;
   } else {
-    msg(c, opening(c, c.reason));
+    if (
+      c.brandPolicy?.languages?.length &&
+      !c.brandPolicy.languages.includes(c.lang)
+    )
+      c.lang = c.brandPolicy.languages[0];
+    const greeting =
+      c.brandPolicy?.tone === "warm"
+        ? { hi: "नमस्ते! ", en: "Hello! ", ta: "வணக்கம்! ", hinglish: "Namaste! " }[
+            c.lang
+          ]
+        : "";
+    msg(
+      c,
+      greeting +
+        opening(c, c.reason) +
+        (!n.customer?.preferred_language
+          ? " · English / हिन्दी / தமிழ் / Hinglish"
+          : ""),
+    );
     event(c, "Conversation opened");
   }
   await e.DB.prepare(
@@ -168,11 +189,21 @@ async function handle(
   const c: Case = JSON.parse(row.state),
     before = c.messages.length;
   async function save() {
-    const r = await e.DB.prepare(
+    const optOut = c.confirmed?.kind === "opt_out";
+    const update = e.DB.prepare(
       "UPDATE cases SET state=?,due=?,updated=? WHERE id=? AND lease=?",
-    )
-      .bind(JSON.stringify(c), c.due, Date.now(), id, lease)
-      .run();
+    ).bind(JSON.stringify(c), c.due, Date.now(), id, lease);
+    const r = optOut
+      ? (
+          await e.DB.batch([
+            update,
+            e.DB.prepare("INSERT OR IGNORE INTO suppress VALUES(?,?)").bind(
+              c.tenant,
+              c.contact,
+            ),
+          ])
+        )[0]
+      : await update.run();
     if (!r.meta.changes) throw Error("stale");
   }
   const respond = () =>
@@ -217,7 +248,10 @@ async function handle(
         return respond();
       }
     } else if (op !== "customer") {
-      if (c.job || ["closed", "resolved", "opted_out"].includes(c.status))
+      if (
+        (c.job && c.due) ||
+        ["closed", "resolved", "opted_out"].includes(c.status)
+      )
         return json({ error: "Case locked" }, 409);
       if (op === "takeover") {
         c.status = "human";
@@ -230,7 +264,10 @@ async function handle(
       } else if (
         op === "reply" &&
         c.status === "human" &&
-        !/refund|discount|free delivery|छूट|தள்ளுபடி|https?:/i.test(text)
+        text.trim() &&
+        !/refund|discount|free delivery|छूट|रिफंड|தள்ளுபடி|பணத்தை திருப்பி|https?:/i.test(
+          text,
+        )
       ) {
         msg(c, text, "ops");
         event(c, "Operator replied");
@@ -256,10 +293,8 @@ async function handle(
         return respond();
       }
       c.due = 0;
-      if (opt)
-        await e.DB.prepare("INSERT OR IGNORE INTO suppress VALUES(?,?)")
-          .bind(c.tenant, c.contact)
-          .run();
+      if (opt && c.job)
+        event(c, "Suppression superseded pending action · review with carrier");
       const previous = c.draft;
       let answer = "";
       try {
@@ -296,9 +331,13 @@ async function handle(
             : c.tag || "Review",
       );
       if (answer) {
-        msg(c, answer);
+        if (!(await muted(e, c))) msg(c, answer);
         await save();
         return respond();
+      }
+      if (opt) {
+        c.status = "pending";
+        c.done = undefined;
       }
       c.job = uuid();
       c.tries = 0;
@@ -309,7 +348,7 @@ async function handle(
     const a = c.confirmed!;
     const base = "shipments/" + encodeURIComponent(c.awb);
     try {
-      if (c.tries > 0 && a.kind === "reattempt") {
+      if ((c.tries > 0 || op === "tick") && a.kind === "reattempt") {
         const remote = await request(e.DB, c.tenant, key, base);
         if (
           remote.next_attempt?.date === a.body.date &&
@@ -320,6 +359,8 @@ async function handle(
         }
       }
       if (c.job) {
+        if (a.kind !== "opt_out" && (await muted(e, c)))
+          throw Error("rejected suppression");
         if (a.kind === "reattempt" && !legal(a.body.date))
           throw Error("rejected date");
         await request(
@@ -340,7 +381,8 @@ async function handle(
       c.done = Date.now();
       if (c.status !== "urgent")
         c.status = a.kind === "opt_out" ? "opted_out" : "resolved";
-      if (a.kind !== "opt_out" || !c.tries) msg(c, receipt(c));
+      if (a.kind === "opt_out" ? !c.tries : !(await muted(e, c)))
+        msg(c, receipt(c));
     } catch (err) {
       c.tries++;
       const rejected = String(err).includes("rejected");
@@ -391,6 +433,11 @@ export default {
         return json({
           ok: !!(await e.DB.prepare("SELECT 1 FROM cases LIMIT 0").run()),
         });
+      if (
+        req.method === "POST" &&
+        Number(req.headers.get("Content-Length")) > 8192
+      )
+        return json({}, 413);
       if (!e.MASTER_KEY) return json({ error: "Configuration required" }, 503);
       const post = req.method === "POST",
         b: any = post ? await req.json() : {};
@@ -421,6 +468,7 @@ export default {
           messages: c.messages,
           status: c.status,
           draft: c.draft ? { kind: c.draft.kind } : null,
+          lang: c.lang,
           reason: c.reason,
           id: c.id,
         });
@@ -434,7 +482,9 @@ export default {
             !k ||
             k.length > 512 ||
             typeof b.awb !== "string" ||
-            !b.awb
+            !b.awb ||
+            b.awb.length > 150 ||
+            /[\r\n]/.test(k)
           )
             return json({}, 400);
           const tenant = await hash(k);
@@ -484,6 +534,29 @@ export default {
       )
         return json({}, 401);
       const tenant = await hash(e.TMS_API_KEY);
+      const proof = path.match(/^\/api\/cases\/([\w-]+)\/verify$/)?.[1];
+      if (proof && post) {
+        const awb = await e.DB.prepare(
+          "SELECT awb FROM cases WHERE id=? AND tenant=?",
+        )
+          .bind(proof, tenant)
+          .first<string>("awb");
+        if (!awb) return json({}, 404);
+        const remote = await request(
+          e.DB,
+          tenant,
+          e.TMS_API_KEY,
+          "shipments/" + encodeURIComponent(awb),
+        );
+        return json({
+          status: remote.status,
+          date: remote.next_attempt?.date,
+          slot: remote.next_attempt?.slot,
+          mode: remote.payment_mode,
+          events: remote.timeline?.length,
+          stopped: !!remote.opted_out,
+        });
+      }
       if (path === "/api/sync" && post) {
         await poll(e);
         return json({ ok: true });

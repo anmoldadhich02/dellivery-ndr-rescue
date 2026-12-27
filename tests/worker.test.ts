@@ -150,3 +150,30 @@ test("takeover blocks consent until a new proposal", async () => {
   assert.equal(writes.size, n);
   env.TMS_API_KEY = "";
 });
+test("a persisted intent survives interruption before network I/O", async () => {
+  const id = await start("resume-write");
+  const s = state(id);
+  s.job = crypto.randomUUID();
+  s.confirmed = { kind: "prepaid", body: { mode: "prepaid" } };
+  s.status = "pending";
+  s.due = 1;
+  db.prepare("UPDATE cases SET state=?,due=1 WHERE id=?").run(
+    JSON.stringify(s),
+    id,
+  );
+  await worker.scheduled({}, env);
+  assert.equal(state(id).status, "resolved");
+  assert.equal(writes.get(s.job), JSON.stringify(s.confirmed.body));
+});
+test("operator access denied by default and eval can be disabled", async () => {
+  const req = new Request("https://example.invalid/api/cases");
+  assert.equal((await worker.fetch(req, env)).status, 401);
+  const judge = new Request("https://example.invalid/api/eval/conversations", {
+    method: "POST",
+    body: "{}",
+  });
+  assert.equal(
+    (await worker.fetch(judge, { ...env, EVAL_ENABLED: "false" })).status,
+    401,
+  );
+});

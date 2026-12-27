@@ -7,18 +7,15 @@ import {
   ChartNoAxesCombined,
   CheckCheck,
   Clock3,
-  ArrowUpRight,
   Search,
   Send,
   Headphones,
-  ChevronRight,
   RefreshCw,
   ShieldCheck,
   LockKeyhole,
   ArrowLeft,
   Activity,
   MessageSquare,
-  UserRound,
   RotateCcw,
   Smartphone,
   Copy,
@@ -31,6 +28,7 @@ import {
   turn,
   receipt,
   summary,
+  stop,
   type State,
   type Lang,
 } from "./agent.ts";
@@ -263,6 +261,13 @@ function Impact({ rows }: { rows: Ticket[] }) {
             Estimated cost per avoided return ·{" "}
             {avoided ? "₹" + format(spend / avoided) : "—"}
           </p>
+          <p>
+            {avoided
+              ? spend / avoided > 10
+                ? "Above ₹10 per incremental return avoided. Review costs with finance."
+                : "Within ₹10 per incremental return avoided."
+              : "No projected reduction."}
+          </p>
         </article>
       </section>
       <p>
@@ -325,12 +330,26 @@ function Thread({
         <div className="quick">
           {(c.draft
             ? c.draft.kind === "reattempt"
-              ? ["Yes", "Actually evening", "No"]
-              : ["Yes", "No"]
+              ? [
+                  c.lang === "ta"
+                    ? "ஆம்"
+                    : c.lang === "hi"
+                      ? "हाँ"
+                      : c.lang === "hinglish"
+                        ? "Haan"
+                        : "Yes",
+                  c.lang === "hi"
+                    ? "शाम को"
+                    : c.lang === "ta"
+                      ? "மாலை"
+                      : "Actually evening",
+                  "No",
+                ]
+              : [c.lang === "ta" ? "ஆம்" : c.lang === "hi" ? "हाँ" : "Yes", "No"]
             : c.reason === "COD_NOT_READY"
               ? ["UPI link", "Pay online"]
               : c.reason === "ADDRESS_ISSUE"
-                ? ["Flat 3, Park Lane, near School, 110001"]
+                ? ["English", "हिन्दी", "தமிழ்"]
                 : c.reason === "CUSTOMER_REFUSED"
                   ? ["Return it", "Tomorrow evening"]
                   : [tomorrow + " subah", "शाम को", "Tomorrow evening"]
@@ -380,8 +399,9 @@ function Mobile({ id }: { id: string }) {
     } else error("Chat unavailable");
   }
   useEffect(() => {
-    refresh();
-    const k = setInterval(refresh, 5000);
+    const check = () => refresh().catch(() => error("Reconnecting…"));
+    check();
+    const k = setInterval(check, 5000);
     return () => clearInterval(k);
   }, []);
   async function send(text: string) {
@@ -410,6 +430,7 @@ function Mobile({ id }: { id: string }) {
   );
 }
 function App() {
+  const [proof, setProof] = useState<{ id: string; lines: string[] }>();
   const [token, login] = useState(sessionStorage.getItem("ops") || ""),
     [auth, show] = useState(false),
     [rows, set] = useState<Ticket[]>(fixtures),
@@ -466,6 +487,8 @@ function App() {
   function session(t: string) {
     sessionStorage.setItem("ops", t);
     login(t);
+    setProof(undefined);
+    as("customer");
     show(false);
     set(t ? [] : fixtures());
     select("");
@@ -488,6 +511,19 @@ function App() {
     wait(true);
     error("");
     try {
+      if (op === "verify") {
+        const r = await api("cases/" + c.id + "/verify", {});
+        setProof({
+          id: c.id,
+          lines: [
+            String(r.status).replaceAll("_", " "),
+            [r.date, r.slot].filter(Boolean).join(" · "),
+            r.stopped ? "Opted out" : r.mode,
+            r.events + " shipment events · " + clock(Date.now()),
+          ].filter(Boolean),
+        });
+        return;
+      }
       if (live) {
         await api(op === "sync" ? "sync" : "cases/" + c.id + "/" + op, {
           text,
@@ -509,6 +545,13 @@ function App() {
           log("Agent resumed");
           as("customer");
         }
+        if (
+          op === "reply" &&
+          /refund|discount|free delivery|छूट|रिफंड|தள்ளுபடி|பணத்தை திருப்பி|https?:/i.test(
+            text,
+          )
+        )
+          throw Error("Compensation promises and links are blocked.");
         if (text) {
           a.messages.push({
             text,
@@ -517,7 +560,7 @@ function App() {
           });
           if (
             op === "customer" &&
-            (a.status !== "human" || /^stop/i.test(text))
+            (!["human", "urgent"].includes(a.status) || stop(text))
           ) {
             const former = a.draft;
             let reply = await turn(
@@ -791,6 +834,31 @@ function App() {
                       </button>
                     </div>
                     <div className="scroll pad">
+                      {live && (
+                        <button
+                          className="verify"
+                          disabled={busy}
+                          onClick={() => act("verify")}
+                        >
+                          <ShieldCheck />
+                          Verify with TMS
+                        </button>
+                      )}
+                      {live && proof?.id === c.id && (
+                        <div className="proof">
+                          <small>Carrier read-back</small>
+                          {proof.lines.map((line, i) => (
+                            <div key={i}>{line}</div>
+                          ))}
+                        </div>
+                      )}
+                      {(c.status === "urgent" ||
+                        (c.status === "human" && c.confirmed)) && (
+                        <div className="proof warn">
+                          Dispatch review required. Check the last confirmed
+                          action before changing the courier run.
+                        </div>
+                      )}
                       <small className="eyebrow">TIMELINE · IST</small>
                       {c.events
                         .slice()

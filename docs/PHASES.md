@@ -18,3 +18,10 @@ Run each prompt in order. At each handoff rerun earlier checks. Keep evidence an
 4. **Interface** — Opened the mobile queue and tested morning → evening → confirmation, desktop timeline and ₹9,250 projected savings. Simulator events are labelled. No customer contact.
 5. **Regression** — 11 initial automated checks passed including concurrent confirmations, suppression, one reminder then handoff, tenant isolation and invalid PIN replacement. Run npm test for current coverage.
 6. **Release** — Anonymous hosted homepage returned 200, health returned ok and anonymous ops returned 401. Deployed judge hooks booked one evening retry with a single added remote event. The hosted adapter depends on reads for due jobs. No outbound voice test or real savings measurement.
+
+## Follow-up checks after release
+
+- A Tamil payment request left the carrier in PREPAID_PENDING. The initial smoke test incorrectly expected a completed change. Updated the assertion to match a pending payment link.
+- A Hindi refusal produced RTO_CONFIRMED. STOP set opted_out and a later message produced zero replies. A subsequent synthetic NDR reused the same phone and was correctly suppressed. Test opt-out with an isolated tenant.
+- With another mock tenant, the agent rejected a five-digit PIN, checked a valid replacement through the TMS, and saved the expected address line. The carrier status stayed NDR, so the action does not prove delivery.
+- Added coverage for ambiguous slots, multilingual corrections, the interrupted-write recovery path, partial addresses, restricted brand actions, disabled judge routes and ops access. All 19 tests pass locally. These checks use an in-memory SQLite adapter for Worker tests and mock network responses.

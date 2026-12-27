@@ -771,3 +771,27 @@ em {
     padding: 10px 14px;
   }
 }
+.verify {
+  border: 1px solid #a1d5ca;
+  color: #146c60;
+  width: 100%;
+  margin-bottom: 16px;
+}
+.proof {
+  padding: 12px 14px;
+  background: #e9f9f3;
+  color: #0d6b59;
+  font-size: 13px;
+  margin-bottom: 14px;
+  border-radius: 8px;
+  line-height: 1.6;
+}
+.proof small {
+  display: block;
+  font-weight: 700;
+  color: inherit;
+}
+.proof.warn {
+  background: #fff2de;
+  color: #824807;
+}

@@ -1,6 +1,6 @@
 # Relay · Dellivery NDR Rescue
 
-[Open the live desk](https://relay-ndr-rescue.pluckydaisy2048.chatgpt.site) · [Architecture](ARCHITECTURE.md) · [Discovery](docs/discovery.md) · [Build prompts and evaluation](docs/PHASES.md)
+[Open the live desk](https://relay-ndr-rescue.pluckydaisy2048.chatgpt.site) · [90-second demo](docs/DEMO.md) · [Architecture](ARCHITECTURE.md) · [Discovery](docs/discovery.md) · [Build prompts and evaluation](docs/PHASES.md)
 
 Relay asks customers how to fix a failed COD delivery, confirms their latest decision and records one action against the shipment. The desk shows the proposal, corrections, retries and outcome. A later change goes to an operator.
 
@@ -74,3 +74,18 @@ The linked app is a public Sites deployment using Cloudflare Workers and D1. The
 - Runtime AI is a small local multilingual intent classifier for clarification, paired with deterministic extraction, translated templates and safety rules. No free text is sent to an external LLM. Unfamiliar phrasing may require rewording. No voice calls or external WhatsApp delivery.
 - Codex helped with planning, pilot analysis, TypeScript, test execution, interface review, deployment and documentation. The offline score is a development check. No hidden tests were available.
 - Limitations include the latest 100-case view, simple operator authentication, no final delivery feed, and no unattended cron on the linked Sites adapter. See [trade-offs](ARCHITECTURE.md) before handling real customers.
+
+## Additional checks
+
+```sh
+node tests/live.ts http://localhost:8787 --isolated
+node tests/outcomes.ts http://localhost:8787
+```
+
+These commands create disposable sandbox tenants and NDRs. Use isolated mode if the test phone has opted out. The sandbox may reuse a phone for multiple generated shipments. Check the authenticated shipment trail with **Verify with TMS** for a separate carrier read. The event count includes the initial NDR.
+
+**Brand overrides** are optional. Set BRAND_POLICIES to a JSON object keyed by exact brand. For example, the following value restricts a fictional brand to address and schedule changes. Unsupported languages and actions go to the desk. STOP always wins. Changes apply to new cases.
+
+```json
+{"Example":{"tone":"warm","languages":["hi","en","hinglish","ta"],"actions":["address_update","reattempt"]}}
+```

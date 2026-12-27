@@ -55,3 +55,63 @@ test("STOP disambiguation", () => {
   assert.ok(stop("stop bhejna band karo"));
   assert.ok(!stop("stop wasting my time"));
 });
+
+test("greeting is safe and requests for an operator transfer ownership", async () => {
+  const s = state();
+  await send(s, "Hello there");
+  assert.equal(s.status, "open");
+  await send(s, "human please");
+  assert.equal(s.status, "human");
+});
+test("address can arrive across multiple turns", async () => {
+  const s = state();
+  await send(s, "Flat 31, Garden Lane");
+  await send(s, "near Hospital");
+  await send(s, "PIN 110002");
+  assert.deepEqual(s.draft?.body, {
+    line1: "Flat 31, Garden Lane",
+    landmark: "Hospital",
+    city: "Delhi",
+    pincode: "110002",
+  });
+});
+test("brand policy restricts actions but cannot block STOP", async () => {
+  const s = state();
+  s.brandPolicy = { actions: ["address_update"] };
+  await send(s, "pay online");
+  assert.equal(s.status, "human");
+  assert.equal(s.draft, undefined);
+  await send(s, "Please stop messaging me");
+  assert.equal(s.confirmed?.kind, "opt_out");
+});
+test("ambiguous slots never produce a write", async () => {
+  for (const t of [
+    "tomorrow morning or evening",
+    "tomorrow morning and evening",
+    "I can't do tomorrow morning",
+    "today or tomorrow morning",
+  ]) {
+    const s = state();
+    await send(s, t);
+    await send(s, "yes");
+    assert.equal(s.confirmed, undefined);
+  }
+});
+test("repeated denial asks for return confirmation", async () => {
+  const s = state();
+  await send(s, "I never ordered this");
+  assert.equal(s.draft, undefined);
+  await send(s, "I did not order this");
+  assert.equal(s.draft?.kind, "rto");
+  assert.equal(s.confirmed, undefined);
+});
+test("a Hindi correction preserves the date but requires fresh consent", async () => {
+  const s = state();
+  await send(s, "kal subah");
+  await send(s, "नहीं, शाम को");
+  assert.equal(s.draft?.body.date, "2026-12-22");
+  assert.equal(s.draft?.body.slot, "evening");
+  assert.equal(s.confirmed, undefined);
+  await send(s, "हाँ");
+  assert.equal(s.confirmed?.kind, "reattempt");
+});
