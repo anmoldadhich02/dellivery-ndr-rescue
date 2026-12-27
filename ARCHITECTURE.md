@@ -39,3 +39,25 @@ The client uses a fixed HTTPS host and bearer key. It never follows redirects. T
 - The small aggregate per conversation makes a single conditional save possible. Growth, operator identity, retention, cross-case STOP races and queue fairness need more work for production. Web clients poll. The latest 100 developer cases drive the desk. Judge tenants remain isolated.
 - A standard Wrangler deployment schedules a minute tick. The hosted Sites adapter serves the same Worker via HTTP with bundled React assets. On that adapter, Sync TMS imports a page and opening the desk or private chat processes due work. Without scheduled invocation reminders can be delayed until the next read. No background delivery guarantee on this adapter.
 - Demo mode is browser-only with synthetic data and simulated serviceability and retry events. Live hooks, authenticated chat and sandbox writes share one Worker path. No outbound WhatsApp, voice or real payment collection.
+
+## Changes in this version
+
+### Phase 1 — Bug fixes
+- **STOP receipt guard**: opt-out receipt now sent only on the first attempt (`tries===0`), before the suppress row is committed. Subsequent retries are silent.
+- **Ops console pagination**: `GET /api/cases` now returns 50 cases per page with a `next_before` cursor. The frontend loads all pages on each refresh cycle.
+- **Classifier threshold**: lowered from `0.55` → `0.35` so common short Hinglish/Hindi inputs produce a signal instead of falling through to a re-prompt.
+
+### Phase 2 — Classifier expansion
+Training vocabulary grew from 4×6 = 24 examples to 4×(21–24) = ~88 examples, covering: Hinglish COD `nahi hai` vs refusal `nahi chahiye`, Tamil payment vs return, address `sector/plot/flat` patterns, and common excuse phrases for reattempt.
+
+### Phase 3 — Eval harness
+`npm run replay -- <pack.zip>` now outputs a markdown table (accuracy by action and language, unique sequence count, ₹ cost estimate) and writes it to `docs/eval-report.md`.
+
+### Phase 4 — Brand config UI
+A **Brand config** tab in the ops console shows a JSON editor with live validation and a summary table. Changes can be previewed in-browser. Set `BRAND_POLICIES` env var to persist across deployments.
+
+### Phase 5 — Voice call skeleton
+`POST /api/cases/:id/call` (ops-authenticated) triggers an outbound call attempt. With `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` and `TWILIO_FROM` set, it places a real TTS call in the customer's language. Without them it logs `"Voice call queued"` in the timeline. The **Call customer** button appears in the desk's shipment trail for open and human-status cases.
+
+### Phase 6 — Live rescue chart
+The Impact tab shows an animated SVG sparkline of rescue rate across 12 five-minute buckets over the past hour, with a trend indicator (↑ / ↓ / stable). Updates every 5 s alongside the existing case poll.

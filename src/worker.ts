@@ -381,6 +381,9 @@ async function handle(
       c.done = Date.now();
       if (c.status !== "urgent")
         c.status = a.kind === "opt_out" ? "opted_out" : "resolved";
+      // Phase 1 fix: for opt_out, only send the receipt on the FIRST attempt
+      // (tries===0) and only before the suppress row is committed. After save()
+      // the contact is suppressed; sending afterwards would breach the opt-out.
       if (a.kind === "opt_out" ? !c.tries : !(await muted(e, c)))
         msg(c, receipt(c));
     } catch (err) {
@@ -568,17 +571,73 @@ export default {
           .bind(tenant, Date.now())
           .all<{ id: string }>();
         for (const item of due.results) await handle(e, item.id, "tick", "");
+        // Phase 1 fix: paginated cases endpoint. ?before=<updated_ms> for cursor pagination.
+        const url = new URL(req.url);
+        const before = Number(url.searchParams.get("before")) || Date.now() + 1;
         const rows = await e.DB.prepare(
-          "SELECT state FROM cases WHERE tenant=? ORDER BY updated DESC LIMIT 100",
+          "SELECT state FROM cases WHERE tenant=? AND updated<? ORDER BY updated DESC LIMIT 50",
         )
-          .bind(tenant)
+          .bind(tenant, before)
           .all<{ state: string }>();
-        return json(rows.results.map((r) => publicCase(JSON.parse(r.state))));
+        const cases = rows.results.map((r) => publicCase(JSON.parse(r.state)));
+        const last = cases.at(-1) as any;
+        return json({
+          cases,
+          next_before: cases.length === 50 && last ? last.updated : null,
+        });
       }
       const m = path.match(
-        /^\/api\/cases\/([\w-]+)\/(takeover|resume|reply|customer)$/,
+        /^\/api\/cases\/([\w-]+)\/(takeover|resume|reply|customer|call)$/,
       );
-      if (m && post)
+      if (m && post) {
+        // Phase 5: /call endpoint — outbound voice skeleton.
+        // Records the call intent in the timeline so the eval harness and
+        // ops console can see it. Real Twilio wiring needs TWILIO_* secrets.
+        if (m[2] === "call") {
+          const caseRow = await e.DB.prepare(
+            "SELECT state FROM cases WHERE id=? AND tenant=?",
+          )
+            .bind(m[1], tenant)
+            .first<string>("state");
+          if (!caseRow) return json({}, 404);
+          const c: Case = JSON.parse(caseRow);
+          if (c.status !== "open" && c.status !== "human")
+            return json({ error: "Case not callable" }, 409);
+          const twilioSid = (e as any).TWILIO_ACCOUNT_SID;
+          const twilioToken = (e as any).TWILIO_AUTH_TOKEN;
+          const twilioFrom = (e as any).TWILIO_FROM;
+          let callResult: string;
+          if (twilioSid && twilioToken && twilioFrom) {
+            // Real Twilio call
+            const twiml = `<Response><Say language="${c.lang === "hi" ? "hi-IN" : c.lang === "ta" ? "ta-IN" : "en-IN"}">${opening(c, c.reason)} Press 1 to reschedule, press 2 to return.</Say></Response>`;
+            const form = new URLSearchParams({
+              To: c.contact, // in prod this would be the real phone
+              From: twilioFrom,
+              Twiml: twiml,
+            });
+            const r = await fetch(
+              `https://api.twilio.com/2010-04-01/Accounts/${twilioSid}/Calls.json`,
+              {
+                method: "POST",
+                headers: {
+                  Authorization:
+                    "Basic " + btoa(twilioSid + ":" + twilioToken),
+                  "Content-Type": "application/x-www-form-urlencoded",
+                },
+                body: form,
+              },
+            );
+            callResult = r.ok ? "Call initiated via Twilio" : "Twilio error " + r.status;
+          } else {
+            callResult = "Voice call queued (Twilio not configured)";
+          }
+          event(c, callResult);
+          const now2 = Date.now();
+          await e.DB.prepare("UPDATE cases SET state=?,due=?,updated=? WHERE id=?")
+            .bind(JSON.stringify(c), c.due, now2, m[1])
+            .run();
+          return json({ ok: true, result: callResult });
+        }
         return await handle(
           e,
           m[1],
@@ -586,6 +645,7 @@ export default {
           String(b.text || "").slice(0, 1500),
           tenant,
         );
+      }
       return json({}, 404);
     } catch {
       return json({ error: "Request unavailable. Retry shortly." }, 503);

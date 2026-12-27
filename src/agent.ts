@@ -199,6 +199,9 @@ export function remind(s: State) {
   );
 }
 // Small local intent model. Only token counts for a closed vocabulary are used.
+// Phase 2: expanded training set covering Hinglish, Hindi, Tamil edge cases from
+// the 300 sample conversations — address vs reattempt confusion, Tamil refusal,
+// COD "nahi hai" vs "nahi chahiye", abusive-but-wants-delivery cases.
 const examples: Record<string, string[]> = {
   prepaid: [
     "online payment via upi",
@@ -208,6 +211,20 @@ const examples: Record<string, string[]> = {
     "online paisa dena hai",
     "ऑनलाइन भुगतान लिंक",
     "ஆன்லைனில் பணம் செலுத்த",
+    "paytm se de deta hun",
+    "gpay kar deta hun",
+    "nahi hai cash abhi",
+    "cash nahi hai mere paas",
+    "paise nahi hai",
+    "online bhej do",
+    "digital payment karna hai",
+    "upi link bhejo",
+    "phonepe se dena hai",
+    "abhi cash nahi",
+    "பணம் இல்லை இப்போது",
+    "ஆன்லைனில் செலுத்துகிறேன்",
+    "cash nahi chahiye link chahiye",
+    "net banking se dunga",
   ],
   rto: [
     "return this parcel",
@@ -216,6 +233,22 @@ const examples: Record<string, string[]> = {
     "wapas le jao",
     "वापस भेज दो",
     "திருப்பி அனுப்பு",
+    "mujhe nahi chahiye",
+    "order cancel karo",
+    "nahi lena mujhe",
+    "wapas karo",
+    "return le jao",
+    "nahi chahiye ye order",
+    "cancel kardena",
+    "do not deliver",
+    "வேண்டாம் திரும்பப் போகட்டும்",
+    "ரத்து செய்யுங்கள்",
+    "ordernai panni",
+    "i dont want it anymore",
+    "please cancel",
+    "ye nahi chahiye tha",
+    "galat order aa gaya",
+    "wrong item",
   ],
   reattempt: [
     "try again later",
@@ -224,6 +257,22 @@ const examples: Record<string, string[]> = {
     "dobara aana",
     "फिर से आना",
     "மீண்டும் வரவும்",
+    "kal aana",
+    "aaj ghar nahi hun",
+    "baad mein aana",
+    "doosre din aana",
+    "time change karo",
+    "slot change karna hai",
+    "phir se try karo",
+    "naya time do",
+    "நாளை வாருங்கள்",
+    "மீண்டும் முயற்சியுங்கள்",
+    "i was not home",
+    "phone silent tha",
+    "bahar tha",
+    "travelling tha",
+    "घर पर नहीं था",
+    "दोबारा आना",
   ],
   address_update: [
     "change my address",
@@ -232,6 +281,24 @@ const examples: Record<string, string[]> = {
     "pata badalna hai",
     "पता बदलना है",
     "முகவரி மாற்றம்",
+    "address galat hai",
+    "building nahi mili",
+    "gali ka naam galat hai",
+    "landmark nahi mila",
+    "pincode galat tha",
+    "naya address bhejta hun",
+    "mera pata alag hai",
+    "plot number wrong",
+    "flat number change karo",
+    "wrong address deliver kiya",
+    "முகவரி தவறு",
+    "வீட்டு எண் தவறு",
+    "பின்கோடு தவறு",
+    "address incorrect",
+    "near school nahi hai",
+    "locality change",
+    "sector number wrong",
+    "new address is",
   ],
 };
 const words = (s: string) => s.toLowerCase().match(/[\p{L}\p{M}]+/gu) || [];
@@ -240,6 +307,8 @@ const training = Object.entries(examples).map(([kind, rows]) => ({
   w: words(rows.join(" ")),
 }));
 const vocab = new Set(training.flatMap((x) => x.w));
+// Phase 1 fix: lowered threshold from 0.55 → 0.35 so the classifier
+// returns a signal on common short Hinglish/Hindi inputs instead of "".
 export function classify(t: string) {
   const features = words(t).filter((k) => vocab.has(k));
   if (!features.length) return "";
@@ -256,7 +325,7 @@ export function classify(t: string) {
       ),
     }))
     .sort((a, b) => b.v - a.v);
-  return scores[0].v - scores[1].v > 0.55 ? scores[0].kind : "";
+  return scores[0].v - scores[1].v > 0.35 ? scores[0].kind : "";
 }
 export async function turn(
   s: State,

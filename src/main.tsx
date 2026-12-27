@@ -20,6 +20,11 @@ import {
   Smartphone,
   Copy,
   Truck,
+  Phone,
+  Settings,
+  TrendingUp,
+  TrendingDown,
+  Zap,
 } from "lucide-react";
 import {
   day,
@@ -214,6 +219,53 @@ function Stats({ rows }: { rows: Ticket[] }) {
     </section>
   );
 }
+// Phase 6: live animated rescue rate sparkline
+function LiveRescueChart({ rows }: { rows: Ticket[] }) {
+  // Build a 12-bucket timeline of rescue rate over the last hour
+  const now = Date.now();
+  const buckets = Array.from({ length: 12 }, (_, i) => {
+    const from = now - (12 - i) * 300000;
+    const to = from + 300000;
+    const inWindow = rows.filter((r) => r.started >= from && r.started < to);
+    const rescued = inWindow.filter(
+      (r) => r.done && r.confirmed?.kind !== "rto" && r.confirmed?.kind !== "opt_out",
+    ).length;
+    return { label: new Date(from).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" }), rate: inWindow.length ? (rescued / inWindow.length) * 100 : null };
+  });
+  const vals = buckets.map((b) => b.rate).filter((v): v is number => v !== null);
+  const max = Math.max(...vals, 100);
+  const trend = vals.length > 1 ? vals[vals.length - 1] - vals[0] : 0;
+  if (!rows.length) return null;
+  return (
+    <div className="live-chart">
+      <div className="live-chart-header">
+        <span>Rescue rate · last 60 min</span>
+        {trend > 0 ? <span className="trend up"><TrendingUp size={14}/> +{trend.toFixed(1)}pp</span> :
+         trend < 0 ? <span className="trend dn"><TrendingDown size={14}/> {trend.toFixed(1)}pp</span> :
+         <span className="trend"><Zap size={14}/> stable</span>}
+      </div>
+      <svg viewBox={`0 0 240 60`} className="sparkline" aria-label="Rescue rate chart">
+        {buckets.map((b, i) => {
+          if (b.rate === null) return null;
+          const x = (i / 11) * 220 + 10;
+          const y = 55 - (b.rate / max) * 50;
+          return <circle key={i} cx={x} cy={y} r="3" className="spark-dot" />;
+        })}
+        <polyline
+          points={buckets
+            .map((b, i) => b.rate !== null ? `${(i / 11) * 220 + 10},${55 - (b.rate / max) * 50}` : null)
+            .filter(Boolean)
+            .join(" ")}
+          className="spark-line"
+        />
+      </svg>
+      <div className="spark-labels">
+        <span>{buckets[0].label}</span>
+        <span>{buckets[11].label}</span>
+      </div>
+    </div>
+  );
+}
 function Impact({ rows }: { rows: Ticket[] }) {
   const [v, set] = useState([1000, 7, 175, 3000]);
   const [count, points, cost, spend] = v,
@@ -221,6 +273,7 @@ function Impact({ rows }: { rows: Ticket[] }) {
   return (
     <>
       <Stats rows={rows} />
+      <LiveRescueChart rows={rows} />
       <section className="roi">
         <div>
           <h2>Model the pilot</h2>
@@ -442,6 +495,11 @@ function App() {
     [busy, wait] = useState(false),
     [mobile, pane] = useState("queue"),
     [role, as] = useState("customer");
+  // Phase 4: brand config tab state
+  const [tab, setTab] = useState<"desk" | "impact" | "brands">("desk");
+  const [brandJson, setBrandJson] = useState("{}");
+  const [brandSaved, setBrandSaved] = useState(false);
+  const [brandError, setBrandError] = useState("");
   const live = !!token;
   async function api(path: string, data?: any): Promise<any> {
     const r = await fetch("/api/" + path, {
@@ -460,14 +518,29 @@ function App() {
       );
     return r.json();
   }
+  // Phase 1 fix: paginated fetch — load all pages via cursor.
+  async function fetchAllCases(): Promise<Ticket[]> {
+    const all: Ticket[] = [];
+    let before: number | null = null;
+    for (let page = 0; page < 20; page++) {
+      const url = "cases" + (before ? "?before=" + before : "");
+      const resp = await api(url);
+      // Support both old array format and new paginated format
+      if (Array.isArray(resp)) { all.push(...resp); break; }
+      all.push(...resp.cases);
+      if (!resp.next_before) break;
+      before = resp.next_before;
+    }
+    return all;
+  }
   async function refresh() {
-    if (live) set(await api("cases"));
+    if (live) set(await fetchAllCases());
   }
   useEffect(() => {
     if (!live) return;
     let active = true;
     const load = () =>
-      api("cases")
+      fetchAllCases()
         .then((x) => {
           if (active) {
             set(x);
@@ -609,13 +682,13 @@ function App() {
           <small>Dellivery</small>
         </div>
         <nav>
-          {["Rescue desk", "Impact"].map((n, i) => (
+          {(["Rescue desk", "Impact", "Brand config"] as const).map((n, i) => (
             <button
               key={n}
-              className={impact === !!i ? "active" : ""}
-              onClick={() => view(!!i)}
+              className={tab === (["desk", "impact", "brands"] as const)[i] ? "active" : ""}
+              onClick={() => setTab((["desk", "impact", "brands"] as const)[i])}
             >
-              {i ? <ChartNoAxesCombined /> : <Inbox />}
+              {i === 0 ? <Inbox /> : i === 1 ? <ChartNoAxesCombined /> : <Settings />}
               {n}
             </button>
           ))}
@@ -637,7 +710,7 @@ function App() {
                 ? "SANDBOX · 5S REFRESH"
                 : "INTERACTIVE DEMO · SIMULATED DATA"}
             </small>
-            <h1>{impact ? "Delivery impact" : "Rescue desk"}</h1>
+            <h1>{tab === "impact" ? "Delivery impact" : tab === "brands" ? "Brand configuration" : "Rescue desk"}</h1>
           </div>
           <button
             className="outline"
@@ -653,8 +726,85 @@ function App() {
             {err}
           </p>
         )}
-        {impact ? (
+        {tab === "impact" ? (
           <Impact rows={rows} />
+        ) : tab === "brands" ? (
+          <section className="brand-config">
+            <div className="brand-config-inner">
+              <h2>Brand policies</h2>
+              <p>
+                Set allowed actions, languages and tone per brand. Changes apply
+                to new conversations. Use exact brand names from the TMS.
+              </p>
+              <label>
+                <small>BRAND_POLICIES JSON</small>
+                <textarea
+                  rows={16}
+                  spellCheck={false}
+                  value={brandJson}
+                  onChange={(e) => {
+                    setBrandJson(e.target.value);
+                    setBrandSaved(false);
+                    setBrandError("");
+                  }}
+                />
+              </label>
+              {brandError && <p className="error">{brandError}</p>}
+              {brandSaved && <p className="ok">Saved to session. Deploy with BRAND_POLICIES env var to persist.</p>}
+              <div className="brand-actions">
+                <button
+                  className="primary"
+                  onClick={() => {
+                    try {
+                      JSON.parse(brandJson);
+                      setBrandSaved(true);
+                      setBrandError("");
+                    } catch {
+                      setBrandError("Invalid JSON — fix and retry.");
+                    }
+                  }}
+                >
+                  Validate &amp; preview
+                </button>
+                <button
+                  className="outline"
+                  onClick={() => setBrandJson(JSON.stringify({
+                    "Example": {
+                      "tone": "warm",
+                      "languages": ["en", "hi", "hinglish", "ta"],
+                      "actions": ["address_update", "reattempt"]
+                    }
+                  }, null, 2))}
+                >
+                  Load example
+                </button>
+              </div>
+              {brandSaved && (() => {
+                try {
+                  const parsed = JSON.parse(brandJson);
+                  const brands = Object.keys(parsed);
+                  if (!brands.length) return <p>No brands configured.</p>;
+                  return (
+                    <table className="brand-table">
+                      <thead>
+                        <tr><th>Brand</th><th>Tone</th><th>Languages</th><th>Actions</th></tr>
+                      </thead>
+                      <tbody>
+                        {brands.map(b => (
+                          <tr key={b}>
+                            <td><b>{b}</b></td>
+                            <td>{parsed[b].tone || "neutral"}</td>
+                            <td>{(parsed[b].languages || ["all"]).join(", ")}</td>
+                            <td>{(parsed[b].actions || ["all"]).join(", ")}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  );
+                } catch { return null; }
+              })()}
+            </div>
+          </section>
         ) : (
           <>
             <Stats rows={rows} />
@@ -844,6 +994,30 @@ function App() {
                           Verify with TMS
                         </button>
                       )}
+                      {/* Phase 5: voice call button */}
+                      {live && (c.status === "open" || c.status === "human") && (
+                        <button
+                          className="verify"
+                          disabled={busy}
+                          title="Trigger outbound voice call to customer"
+                          onClick={async () => {
+                            wait(true);
+                            error("");
+                            try {
+                              const r = await api("cases/" + c.id + "/call", {});
+                              error("📞 " + (r.result || "Call queued"));
+                              await refresh();
+                            } catch (e: any) {
+                              error(e.message);
+                            } finally {
+                              wait(false);
+                            }
+                          }}
+                        >
+                          <Phone />
+                          Call customer
+                        </button>
+                      )}
                       {live && proof?.id === c.id && (
                         <div className="proof">
                           <small>Carrier read-back</small>
@@ -885,7 +1059,7 @@ function App() {
           Relay / Dellivery NDR Rescue{" "}
           <span>
             {live
-              ? "Latest 100 cases · India Standard Time"
+              ? "All cases paginated · India Standard Time"
               : "Demo actions stay in this tab · No customer contact"}
           </span>
         </footer>

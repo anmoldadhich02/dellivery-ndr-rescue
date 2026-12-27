@@ -795,3 +795,118 @@ em {
   background: #fff2de;
   color: #824807;
 }
+
+/* Phase 4: brand config */
+.brand-config {
+  padding: 24px 32px;
+}
+.brand-config-inner {
+  max-width: 700px;
+}
+.brand-config h2 {
+  margin: 0 0 6px;
+  font-size: 18px;
+}
+.brand-config p {
+  color: var(--muted);
+  margin: 0 0 16px;
+  font-size: 13px;
+}
+.brand-config label {
+  display: block;
+  margin-bottom: 14px;
+}
+.brand-config label small {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .06em;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+.brand-config textarea {
+  width: 100%;
+  font-family: "SF Mono", "Fira Code", monospace;
+  font-size: 13px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  resize: vertical;
+  outline: none;
+}
+.brand-config textarea:focus {
+  border-color: #4a9e8e;
+}
+.brand-actions {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 20px;
+}
+.brand-config .ok {
+  color: var(--green);
+  font-size: 13px;
+  margin-bottom: 14px;
+}
+.brand-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  margin-top: 10px;
+}
+.brand-table th, .brand-table td {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+.brand-table th {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .06em;
+  color: var(--muted);
+  text-transform: uppercase;
+}
+
+/* Phase 6: live rescue chart */
+.live-chart {
+  margin: 0 32px 24px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 16px 20px;
+  max-width: 600px;
+}
+.live-chart-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  margin-bottom: 10px;
+}
+.trend { font-size: 12px; display: flex; align-items: center; gap: 4px; }
+.trend.up { color: var(--green); }
+.trend.dn { color: #c0392b; }
+.sparkline {
+  width: 100%;
+  height: 60px;
+  display: block;
+}
+.spark-line {
+  fill: none;
+  stroke: #4a9e8e;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.spark-dot {
+  fill: #4a9e8e;
+}
+.spark-labels {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 4px;
+}
