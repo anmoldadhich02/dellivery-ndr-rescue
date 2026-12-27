@@ -1,6 +1,6 @@
 # Relay · Dellivery NDR Rescue
 
-[Open the live desk](https://relay-ndr-rescue.pluckydaisy2048.chatgpt.site) · [90-second demo](docs/DEMO.md) · [Architecture](ARCHITECTURE.md) · [Discovery](docs/discovery.md) · [Build prompts and evaluation](docs/PHASES.md)
+[Open the live desk](https://dellivery-rescue.anmol-relay.workers.dev) · [90-second demo](docs/DEMO.md) · [Architecture](ARCHITECTURE.md) · [Discovery](docs/discovery.md) · [Build prompts and evaluation](docs/PHASES.md)
 
 Relay asks customers how to fix a failed COD delivery, confirms their latest decision and records one action against the shipment. The desk shows the proposal, corrections, retries and outcome. A later change goes to an operator.
 
